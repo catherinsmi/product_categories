@@ -7,10 +7,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// ============================================================
-// Инициализация
-// ============================================================
-
 type Repo struct {
 	db *gorm.DB
 }
@@ -19,79 +15,75 @@ func New(db *gorm.DB) *Repo {
 	return &Repo{db: db}
 }
 
-// DB — доступ к *gorm.DB (нужно для миграций/сидов в main.go).
-func (r *Repo) DB() *gorm.DB { return r.db }
-
 // ============================================================
 // Чтение (GET)
 // ============================================================
 
-// FeedByID — одна строка published.
-// next=true: следующая published после id; если нет — циклически первая.
-func (r *Repo) FeedByID(id uint, next bool) (*Service, error) {
-	var s Service
+func (r *Repo) FeedByID(id uint, next bool) (*ProductCategory, error) {
+	var p ProductCategory
 
 	if next {
 		err := r.db.Preload("Likes").
 			Where("status = ? AND id > ?", StatusPublished, id).
 			Order("id ASC").
-			First(&s).Error
+			First(&p).Error
+
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = r.db.Preload("Likes").
 				Where("status = ?", StatusPublished).
 				Order("id ASC").
-				First(&s).Error
+				First(&p).Error
 		}
+
 		if err != nil {
 			return nil, err
 		}
-		return &s, nil
+		return &p, nil
 	}
 
 	err := r.db.Preload("Likes").
 		Where("id = ? AND status = ?", id, StatusPublished).
-		First(&s).Error
+		First(&p).Error
 	if err != nil {
 		return nil, err
 	}
-	return &s, nil
+	return &p, nil
 }
 
-// FeedFirst — первая published (для /feed без id).
-func (r *Repo) FeedFirst() (*Service, error) {
-	var s Service
+func (r *Repo) FeedFirst() (*ProductCategory, error) {
+	var p ProductCategory
 	err := r.db.Preload("Likes").
 		Where("status = ?", StatusPublished).
 		Order("id ASC").
-		First(&s).Error
+		First(&p).Error
 	if err != nil {
 		return nil, err
 	}
-	return &s, nil
+	return &p, nil
 }
 
-// DraftByCreator — черновик пользователя (не более одного по индексу БД).
-func (r *Repo) DraftByCreator(creatorID uint) (*Service, error) {
-	var s Service
+func (r *Repo) DraftByCreator(creatorID uint) (*ProductCategory, error) {
+	var p ProductCategory
 	err := r.db.Preload("Likes").
 		Where("creator_id = ? AND status = ?", creatorID, StatusDraft).
-		First(&s).Error
+		First(&p).Error
 	if err != nil {
 		return nil, err
 	}
-	return &s, nil
+	return &p, nil
 }
 
-// Grid — published + фильтр по цене (через SQL, не в Go).
-func (r *Repo) Grid(min, max float64) ([]Service, error) {
+func (r *Repo) Grid(min, max float64) ([]ProductCategory, error) {
 	q := r.db.Preload("Likes").Where("status = ?", StatusPublished)
+
 	if min > 0 {
 		q = q.Where("price >= ?", min)
 	}
 	if max > 0 {
 		q = q.Where("price <= ?", max)
 	}
-	var list []Service
+
+	var list []ProductCategory
 	err := q.Order("id ASC").Find(&list).Error
 	return list, err
 }
@@ -100,70 +92,70 @@ func (r *Repo) Grid(min, max float64) ([]Service, error) {
 // Изменение (POST/PUT/DELETE)
 // ============================================================
 
-// CreateDraft — «Далее»: создать черновик.
-func (r *Repo) CreateDraft(s *Service) error {
-	s.Status = StatusDraft
-	s.CreatedAt = time.Now()
-	return r.db.Create(s).Error
+// CreateDraft — создает новую карточку в статусе черновика (только название и медиа).
+func (r *Repo) CreateDraft(p *ProductCategory) error {
+	p.Status = StatusDraft
+	p.CreatedAt = time.Now()
+	return r.db.Create(p).Error
 }
 
-// Publish — «Опубликовать»: draft → published только для своего черновика.
-func (r *Repo) Publish(serviceID, creatorID uint) error {
+// UpdateDraftAndPublish — обновляет поля черновика (описание, цена, категория)
+// и сразу меняет статус на 'published'. Разрешено только владельцу.
+func (r *Repo) UpdateDraftAndPublish(id, creatorID uint, desc string, price float64, category string) error {
 	now := time.Now()
-	res := r.db.Model(&Service{}).
-		Where("id = ? AND creator_id = ? AND status = ?", serviceID, creatorID, StatusDraft).
+	res := r.db.Model(&ProductCategory{}).
+		Where("id = ? AND creator_id = ? AND status = ?", id, creatorID, StatusDraft).
 		Updates(map[string]interface{}{
+			"description":  desc,
+			"price":        price,
+			"category":     category,
 			"status":       StatusPublished,
 			"published_at": &now,
 		})
+
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return errors.New("draft not found or not owned")
+		return errors.New("draft not found or you are not the owner")
 	}
 	return nil
 }
 
-// DeleteServiceSQL — published → deleted, строго через db.Raw (сырой SQL).
-func (r *Repo) DeleteServiceSQL(id uint) error {
-	var newStatus string
-	err := r.db.Raw(
-		`UPDATE services SET status = 'deleted' WHERE id = ? AND status = 'published' RETURNING status`,
-		id,
-	).Scan(&newStatus).Error
-	if err != nil {
-		return err
+// DeleteProductCategory — мягкое удаление через ORM (только для владельца, только published).
+func (r *Repo) DeleteProductCategory(id, creatorID uint) error {
+	res := r.db.Model(&ProductCategory{}).
+		Where("id = ? AND creator_id = ? AND status = ?", id, creatorID, StatusPublished).
+		Update("status", StatusDeleted)
+
+	if res.Error != nil {
+		return res.Error
 	}
-	if newStatus == "" {
-		return errors.New("service not found or not published")
+	if res.RowsAffected == 0 {
+		return errors.New("record not found or you are not the owner")
 	}
 	return nil
 }
 
 // ============================================================
-// Лайки и Пользователи (Лабораторная №3)
+// Лайки и Пользователи
 // ============================================================
 
-// AddLike — поставить лайк (если его еще нет)
-func (r *Repo) AddLike(userID, serviceID uint) error {
+func (r *Repo) AddLike(userID, productCategoryID uint) error {
 	like := &Like{
-		UserID:    userID,
-		ServiceID: serviceID,
-		CreatedAt: time.Now(),
+		UserID:            userID,
+		ProductCategoryID: productCategoryID,
+		CreatedAt:         time.Now(),
 	}
-	// FirstOrCreate ищет по условиям. Если не находит — создает.
-	return r.db.Where("user_id = ? AND service_id = ?", userID, serviceID).
+	return r.db.Where("user_id = ? AND product_category_id = ?", userID, productCategoryID).
 		FirstOrCreate(like).Error
 }
 
-// RemoveLike — убрать лайк
-func (r *Repo) RemoveLike(userID, serviceID uint) error {
-	return r.db.Where("user_id = ? AND service_id = ?", userID, serviceID).
+func (r *Repo) RemoveLike(userID, productCategoryID uint) error {
+	return r.db.Where("user_id = ? AND product_category_id = ?", userID, productCategoryID).
 		Delete(&Like{}).Error
 }
 
-// CreateUser — регистрация нового пользователя
 func (r *Repo) CreateUser(user *User) error {
 	return r.db.Create(user).Error
 }

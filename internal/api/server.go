@@ -18,33 +18,32 @@ func NewServer(repo *repository.Repo, st *storage.Storage, log *logrus.Logger) *
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(loggerMiddleware(log))
-	r.Use(corsMiddleware()) // Добавим CORS для будущего SPA
+	r.Use(corsMiddleware())
 
-	// Инициализируем контроллеры
-	svcHandler := handler.NewServiceHandler(repo, st, log)
+	pcHandler := handler.NewProductCategoryHandler(repo, st, log)
 	usrHandler := handler.NewUserHandler(repo, log)
 
-	// Группируем API
+	// Только REST API (Лабораторная 3)
 	api := r.Group("/api")
 	{
-		// === Домен: Услуги (Services) ===
-		services := api.Group("/services")
+		// === Домен: Услуги (Product Categories) ===
+		pc := api.Group("/product_categories")
 		{
-			services.GET("", svcHandler.GetServices)         // Список с фильтром
-			services.GET("/feed", svcHandler.GetFeed)        // Лента
-			services.GET("/draft", svcHandler.GetDraft)      // Черновик
-			services.POST("", svcHandler.CreateService)      // Добавление (multipart)
-			services.PUT("/:id/publish", svcHandler.Publish) // Публикация
-			services.DELETE("/:id", svcHandler.Delete)       // Удаление (soft)
-			services.POST("/:id/like", svcHandler.Like)      // Лайк (0/1)
+			pc.GET("", pcHandler.GetList)             // Список с фильтрацией
+			pc.GET("/feed", pcHandler.GetFeed)        // Лента (одна карточка)
+			pc.GET("/draft", pcHandler.GetDraft)      // Получение черновика
+			pc.POST("", pcHandler.Create)             // Добавление карточки с файлами
+			pc.PUT("/:id/publish", pcHandler.Publish) // Публикация
+			pc.DELETE("/:id", pcHandler.Delete)       // Удаление (soft)
+			pc.POST("/:id/like", pcHandler.Like)      // Лайк (0/1)
 		}
 
 		// === Домен: Пользователи (Users) ===
 		users := api.Group("/users")
 		{
-			users.POST("/register", usrHandler.Register) // Регистрация
-			users.POST("/login", usrHandler.Login)       // Аутентификация (заглушка)
-			users.POST("/logout", usrHandler.Logout)     // Деавторизация (заглушка)
+			users.POST("/register", usrHandler.Register)
+			users.POST("/login", usrHandler.Login)
+			users.POST("/logout", usrHandler.Logout)
 		}
 	}
 
@@ -64,7 +63,6 @@ func loggerMiddleware(log *logrus.Logger) gin.HandlerFunc {
 	}
 }
 
-// Заготовка для CORS (чтобы фронтенд с другого порта мог стучаться)
 func corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")

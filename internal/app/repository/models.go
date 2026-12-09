@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// User — пользователь приложения (лайки м-м).
+// User — пользователь приложения.
 type User struct {
 	ID        uint      `gorm:"primaryKey"`
 	Username  string    `gorm:"size:64;uniqueIndex;not null"`
@@ -16,9 +16,8 @@ type User struct {
 
 func (User) TableName() string { return "users" }
 
-// Service — услуга (карточка). Поля по теме: Price, Category.
-// Статусы: draft / published / deleted.
-type Service struct {
+// ProductCategory — карточка товара (услуга).
+type ProductCategory struct {
 	ID          uint      `gorm:"primaryKey"`
 	Title       string    `gorm:"size:128;not null"`
 	Description string    `gorm:"type:text"`
@@ -31,40 +30,42 @@ type Service struct {
 	Creator     User      `gorm:"foreignKey:CreatorID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT"`
 	CreatedAt   time.Time `gorm:"not null"`
 	PublishedAt *time.Time
-	Likes       []Like `gorm:"foreignKey:ServiceID"`
+	Likes       []Like `gorm:"foreignKey:ProductCategoryID"`
 }
 
-func (Service) TableName() string { return "services" }
+func (ProductCategory) TableName() string { return "product_categories" }
 
-// Like — м-м пользователь-услуга.
+// Like — связь м-м пользователей и карточек.
 type Like struct {
-	ID        uint      `gorm:"primaryKey"`
-	UserID    uint      `gorm:"not null;uniqueIndex:ux_likes_user_service"`
-	ServiceID uint      `gorm:"not null;uniqueIndex:ux_likes_user_service"`
-	CreatedAt time.Time `gorm:"not null"`
-	User      User      `gorm:"foreignKey:UserID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT"`
-	Service   Service   `gorm:"foreignKey:ServiceID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT"`
+	ID                uint            `gorm:"primaryKey"`
+	UserID            uint            `gorm:"not null;uniqueIndex:ux_likes_user_pc"`
+	ProductCategoryID uint            `gorm:"not null;uniqueIndex:ux_likes_user_pc"`
+	CreatedAt         time.Time       `gorm:"not null"`
+	User              User            `gorm:"foreignKey:UserID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT"`
+	ProductCategory   ProductCategory `gorm:"foreignKey:ProductCategoryID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT"`
 }
 
 func (Like) TableName() string { return "likes" }
 
-// ===== Хелперы для шаблонов =====
+// ===== Хелперы для шаблонов и DTO =====
 
-func (s Service) PriceStr() string {
-	return fmt.Sprintf("%.0f ₽", s.Price)
+func (p ProductCategory) PriceStr() string {
+	return fmt.Sprintf("%.0f ₽", p.Price)
 }
 
-func (s Service) CategoryStr() string {
-	if s.Category == "" {
+func (p ProductCategory) CategoryStr() string {
+	if p.Category == "" {
 		return "—"
 	}
-	return s.Category
+	return p.Category
 }
 
-func (s Service) LikesCount() int {
-	return len(s.Likes)
+func (p ProductCategory) LikesCount() int {
+	return len(p.Likes)
 }
 
-func (s Service) IsPublished() bool { return s.Status == StatusPublished }
-func (s Service) IsDraft() bool     { return s.Status == StatusDraft }
-func (s Service) IsDeleted() bool   { return s.Status == StatusDeleted }
+const (
+	StatusDraft     = "draft"
+	StatusPublished = "published"
+	StatusDeleted   = "deleted"
+)

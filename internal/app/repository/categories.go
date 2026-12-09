@@ -18,10 +18,3 @@ func IsValidCategory(c string) bool {
 	}
 	return false
 }
-
-// Статусы услуг (строковые константы, совпадают с CHECK в БД).
-const (
-	StatusDraft     = "draft"
-	StatusPublished = "published"
-	StatusDeleted   = "deleted"
-)
